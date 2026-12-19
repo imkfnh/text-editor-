@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Line Editor</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Spline+Sans:wght@400;500;600&family=Spline+Sans+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #19152a;
+    --panel: #221c38;
+    --field: #15112400;
+    --field-bg: #151124;
+    --line: #3a3058;
+    --text: #ece8f6;
+    --muted: #a69dc4;
+    --accent: #b9a2ff;
+    --accent-ink: #1b1330;
+    --ok: #8fe3b5;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); }
+  body {
+    font-family: "Spline Sans", system-ui, sans-serif;
+    line-height: 1.5;
+    padding: 24px 16px 48px;
+    max-width: 1100px;
+    margin: 0 auto;
+  }
+  h1 { font-size: 1.5rem; font-weight: 600; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 20px; }
+  label.lead, .lead { display: block; font-weight: 500; margin-bottom: 6px; }
+  textarea, input[type="text"], select {
+    width: 100%;
+    background: var(--field-bg);
+    color: var(--text);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 10px 12px;
+    font: 0.92rem/1.5 "Spline Sans Mono", ui-monospace, monospace;
+  }
+  select { font-family: "Spline Sans", system-ui, sans-serif; }
+  textarea { min-height: 240px; resize: vertical; white-space: pre; overflow: auto; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 16px;
+    margin-bottom: 16px;
+  }
+  .options { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); margin-top: 14px; }
+  .hint { color: var(--muted); font-size: 0.82rem; margin-top: 4px; }
+  .check { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+  .check input { accent-color: var(--accent); width: 16px; height: 16px; }
+  .out-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 6px; flex-wrap: wrap; }
+  .stats { color: var(--muted); font-size: 0.85rem; }
+  button {
+    background: var(--accent);
+    color: var(--accent-ink);
+    border: 0;
+    border-radius: 6px;
+    padding: 9px 16px;
+    font: 600 0.92rem "Spline Sans", system-ui, sans-serif;
+    cursor: pointer;
+  }
+  button:hover { filter: brightness(1.08); }
+  button.copied { background: var(--ok); }
+  button.quiet { background: transparent; color: var(--muted); border: 1px solid var(--line); font-weight: 500; }
+  .actions { display: flex; gap: 8px; }
+</style>
+</head>
+<body>
+  <h1>Line editor</h1>
+  <p class="sub">Every edit runs on each line separately, like a formula filled down a column.</p>
+
+  <div class="panel">
+    <label class="lead" for="input">Paste your text</label>
+    <textarea id="input" spellcheck="false" placeholder="One entry per line"></textarea>
+  </div>
+
+  <div class="panel">
+    <label class="lead" for="search">Search for</label>
+    <input type="text" id="search" spellcheck="false" autocomplete="off" placeholder="The text to find in each line">
+
+    <div class="options">
+      <div>
+        <label class="lead" for="matchAction">The matched text</label>
+        <select id="matchAction">
+          <option value="keep">Keep it</option>
+          <option value="remove">Remove it</option>
+          <option value="line">Remove the whole line</option>
+        </select>
+      </div>
+      <div>
+        <label class="lead" for="trim">Trim around it</label>
+        <select id="trim">
+          <option value="none">Don’t trim</option>
+          <option value="before">Remove everything before it</option>
+          <option value="after">Remove everything after it</option>
+          <option value="both">Remove before and after</option>
+        </select>
+      </div>
+      <div>
+        <label class="lead" for="occurrence">Which match</label>
+        <select id="occurrence">
+          <option value="first">First in the line</option>
+          <option value="last">Last in the line</option>
+          <option value="all">Every match</option>
+        </select>
+        <div class="hint">“Every match” only applies when removing the text without trimming; trimming uses the first match.</div>
+      </div>
+      <div>
+        <label class="lead" for="noMatch">Lines with no match</label>
+        <select id="noMatch">
+          <option value="keep">Leave unchanged</option>
+          <option value="remove">Delete the line</option>
+        </select>
+      </div>
+    </div>
+
+    <label class="check"><input type="checkbox" id="caseSensitive"> Match case</label>
+  </div>
+
+  <div class="panel">
+    <div class="out-head">
+      <span class="lead" style="margin:0">Edited text</span>
+      <div class="actions">
+        <span class="stats" id="stats" aria-live="polite"></span>
+        <button type="button" id="copy">Copy</button>
+      </div>
+    </div>
+    <textarea id="output" readonly spellcheck="false" aria-label="Edited text"></textarea>
+  </div>
+
+<script>
+  const $ = id => document.getElementById(id);
+  const input = $("input"), output = $("output"), stats = $("stats");
+  const controls = ["input", "search", "matchAction", "trim", "occurrence", "noMatch", "caseSensitive"];
+
+  function findIndex(line, needle, last, matchCase) {
+    const hay = matchCase ? line : line.toLowerCase();
+    const n = matchCase ? needle : needle.toLowerCase();
+    return last ? hay.lastIndexOf(n) : hay.indexOf(n);
+  }
+
+  function editLine(line, o) {
+    const needle = o.search;
+    const idx = findIndex(line, needle, o.occurrence === "last", o.matchCase);
+    if (idx === -1) return o.noMatch === "remove" ? null : line;
+
+    if (o.matchAction === "line") return null;
+
+    const before = line.slice(0, idx);
+    const found  = line.slice(idx, idx + needle.length);
+    const after  = line.slice(idx + needle.length);
+
+    if (o.trim === "none") {
+      if (o.matchAction === "keep") return line;
+      if (o.occurrence === "all") return removeAll(line, needle, o.matchCase);
+      return before + after;
+    }
+
+    const keepBefore = (o.trim === "after");
+    const keepAfter  = (o.trim === "before");
+    const mid = o.matchAction === "keep" ? found : "";
+    return (keepBefore ? before : "") + mid + (keepAfter ? after : "");
+  }
+
+  function removeAll(line, needle, matchCase) {
+    const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return line.replace(new RegExp(escaped, matchCase ? "g" : "gi"), "");
+  }
+
+  function run() {
+    const o = {
+      search: $("search").value,
+      matchAction: $("matchAction").value,
+      trim: $("trim").value,
+      occurrence: $("occurrence").value,
+      noMatch: $("noMatch").value,
+      matchCase: $("caseSensitive").checked
+    };
+    const lines = input.value.split(/\r?\n/);
+    if (input.value === "") { output.value = ""; stats.textContent = ""; return; }
+    if (o.search === "") { output.value = input.value; stats.textContent = lines.length + " lines, no search text"; return; }
+
+    let changed = 0, removed = 0;
+    const result = [];
+    for (const line of lines) {
+      const edited = editLine(line, o);
+      if (edited === null) { removed++; continue; }
+      if (edited !== line) changed++;
+      result.push(edited);
+    }
+    output.value = result.join("\n");
+    stats.textContent = lines.length + " lines in, " + result.length + " out · " + changed + " edited, " + removed + " deleted";
+  }
+
+  controls.forEach(id => {
+    $(id).addEventListener("input", run);
+    $(id).addEventListener("change", run);
+  });
+
+  $("copy").addEventListener("click", async () => {
+    const btn = $("copy");
+    try {
+      await navigator.clipboard.writeText(output.value);
+    } catch (e) {
+      output.select();
+      document.execCommand("copy");
+    }
+    btn.textContent = "Copied";
+    btn.classList.add("copied");
+    setTimeout(() => { btn.textContent = "Copy"; btn.classList.remove("copied"); }, 1500);
+  });
+
+  run();
+</script>
+</body>
+</html>
