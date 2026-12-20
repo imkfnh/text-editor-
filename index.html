@@ -32,7 +32,7 @@
   h1 { font-size: 1.5rem; font-weight: 600; margin: 0 0 4px; }
   .sub { color: var(--muted); margin: 0 0 20px; }
   label.lead, .lead { display: block; font-weight: 500; margin-bottom: 6px; }
-  textarea, input[type="text"], select {
+  textarea, input[type="text"], input[type="number"], select {
     width: 100%;
     background: var(--field-bg);
     color: var(--text);
@@ -77,7 +77,10 @@
   <p class="sub">Every edit runs on each line separately, like a formula filled down a column.</p>
 
   <div class="panel">
-    <label class="lead" for="input">Paste your text</label>
+    <div class="out-head">
+      <label class="lead" for="input" style="margin:0">Paste your text</label>
+      <button type="button" id="clear" class="quiet">Clear</button>
+    </div>
     <textarea id="input" spellcheck="false" placeholder="One entry per line"></textarea>
   </div>
 
@@ -125,6 +128,43 @@
   </div>
 
   <div class="panel">
+    <label class="lead" for="pickMode">Pick lines by position</label>
+    <select id="pickMode">
+      <option value="off">Off (use every line)</option>
+      <option value="keep">Keep only certain lines</option>
+      <option value="remove">Remove certain lines</option>
+    </select>
+
+    <div class="options">
+      <div>
+        <label class="lead" for="pickEvery">Every how many lines</label>
+        <select id="pickEvery">
+          <option value="2">Every 2nd line (every other)</option>
+          <option value="3">Every 3rd line</option>
+          <option value="4">Every 4th line</option>
+          <option value="5">Every 5th line</option>
+          <option value="10">Every 10th line</option>
+          <option value="custom">Another number…</option>
+        </select>
+        <input type="number" id="pickCustom" min="1" value="6" style="display:none; margin-top:8px" aria-label="Custom number of lines">
+      </div>
+      <div>
+        <label class="lead" for="pickStart">Start counting at line</label>
+        <input type="number" id="pickStart" min="1" value="1">
+        <div class="hint">1 = the first line. With “every 2nd” starting at 2, you get lines 2, 4, 6…</div>
+      </div>
+      <div>
+        <label class="lead" for="pickOrder">When it runs</label>
+        <select id="pickOrder">
+          <option value="after">After the text edit</option>
+          <option value="before">Before the text edit</option>
+        </select>
+        <div class="hint">Line numbers are counted from whatever lines are left at that step.</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel">
     <div class="out-head">
       <span class="lead" style="margin:0">Edited text</span>
       <div class="actions">
@@ -138,7 +178,7 @@
 <script>
   const $ = id => document.getElementById(id);
   const input = $("input"), output = $("output"), stats = $("stats");
-  const controls = ["input", "search", "matchAction", "trim", "occurrence", "noMatch", "caseSensitive"];
+  const controls = ["input", "search", "matchAction", "trim", "occurrence", "noMatch", "caseSensitive", "pickMode", "pickEvery", "pickCustom", "pickStart", "pickOrder"];
 
   function findIndex(line, needle, last, matchCase) {
     const hay = matchCase ? line : line.toLowerCase();
@@ -174,19 +214,18 @@
     return line.replace(new RegExp(escaped, matchCase ? "g" : "gi"), "");
   }
 
-  function run() {
-    const o = {
-      search: $("search").value,
-      matchAction: $("matchAction").value,
-      trim: $("trim").value,
-      occurrence: $("occurrence").value,
-      noMatch: $("noMatch").value,
-      matchCase: $("caseSensitive").checked
-    };
-    const lines = input.value.split(/\r?\n/);
-    if (input.value === "") { output.value = ""; stats.textContent = ""; return; }
-    if (o.search === "") { output.value = input.value; stats.textContent = lines.length + " lines, no search text"; return; }
+  function everyNth(lines, o) {
+    if (o.pickMode === "off") return lines;
+    const out = [];
+    lines.forEach((line, i) => {
+      const hit = i >= o.start - 1 && (i - (o.start - 1)) % o.every === 0;
+      if (o.pickMode === "keep" ? hit : !hit) out.push(line);
+    });
+    return out;
+  }
 
+  function textEdit(lines, o) {
+    if (o.search === "") return { lines, changed: 0, removed: 0 };
     let changed = 0, removed = 0;
     const result = [];
     for (const line of lines) {
@@ -195,13 +234,51 @@
       if (edited !== line) changed++;
       result.push(edited);
     }
-    output.value = result.join("\n");
-    stats.textContent = lines.length + " lines in, " + result.length + " out · " + changed + " edited, " + removed + " deleted";
+    return { lines: result, changed, removed };
+  }
+
+  function run() {
+    const every = $("pickEvery").value === "custom"
+      ? Math.max(1, parseInt($("pickCustom").value, 10) || 1)
+      : parseInt($("pickEvery").value, 10);
+    $("pickCustom").style.display = $("pickEvery").value === "custom" ? "block" : "none";
+
+    const o = {
+      search: $("search").value,
+      matchAction: $("matchAction").value,
+      trim: $("trim").value,
+      occurrence: $("occurrence").value,
+      noMatch: $("noMatch").value,
+      matchCase: $("caseSensitive").checked,
+      pickMode: $("pickMode").value,
+      pickOrder: $("pickOrder").value,
+      every,
+      start: Math.max(1, parseInt($("pickStart").value, 10) || 1)
+    };
+
+    if (input.value === "") { output.value = ""; stats.textContent = ""; return; }
+    const original = input.value.split(/\r?\n/);
+
+    let lines = original, changed = 0, removed = 0;
+    if (o.pickOrder === "before") lines = everyNth(lines, o);
+    const t = textEdit(lines, o);
+    lines = t.lines; changed = t.changed; removed = t.removed;
+    if (o.pickOrder === "after") lines = everyNth(lines, o);
+
+    output.value = lines.join("\n");
+    stats.textContent = original.length + " lines in, " + lines.length + " out" +
+      (o.search ? " · " + changed + " edited" : "");
   }
 
   controls.forEach(id => {
     $(id).addEventListener("input", run);
     $(id).addEventListener("change", run);
+  });
+
+  $("clear").addEventListener("click", () => {
+    input.value = "";
+    run();
+    input.focus();
   });
 
   $("copy").addEventListener("click", async () => {
