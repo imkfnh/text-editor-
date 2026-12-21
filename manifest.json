@@ -1,6 +1,7 @@
 {
   "name": "Line Editor",
   "short_name": "Line Editor",
+  "description": "Edit pasted text line by line, like a spreadsheet formula filled down a column.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
@@ -9,7 +10,7 @@
   "icons": [
     {
       "src": "icon.png",
-      "sizes": "512x512",
+      "sizes": "2700x2700",
       "type": "image/png",
       "purpose": "any"
     }
