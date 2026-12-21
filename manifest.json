@@ -1,0 +1,18 @@
+{
+  "name": "Line Editor",
+  "short_name": "Line Editor",
+  "description": "Edit pasted text line by line, like a spreadsheet formula filled down a column.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#19152a",
+  "theme_color": "#19152a",
+  "icons": [
+    {
+      "src": "icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
